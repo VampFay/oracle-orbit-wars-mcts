@@ -134,11 +134,10 @@ def intercept(launch_x, launch_y, target, gs_step, angular_velocity, initial_by_
         future_step = gs_step + t
         tx, ty = planet_position_at(target, future_step, angular_velocity, initial_by_id)
         d = math.hypot(tx - launch_x, ty - launch_y)
-        if d <= s * t + 1e-6:
-            if not path_crosses_sun(launch_x, launch_y, tx, ty):
-                angle = math.atan2(ty - launch_y, tx - launch_x)
-                arrival = max(1, math.ceil(d / s))
-                return (arrival, angle, d)
+        if d <= s * t + 1e-6 and not path_crosses_sun(launch_x, launch_y, tx, ty):
+            angle = math.atan2(ty - launch_y, tx - launch_x)
+            arrival = max(1, math.ceil(d / s))
+            return (arrival, angle, d)
     return None
 
 
@@ -208,13 +207,12 @@ def make_intercept_cache(gs_step, angular_velocity, initial_by_id, comet_lookup=
                 break
             tx, ty = future_pos
             d = math.hypot(tx - launch_x, ty - launch_y)
-            if d <= speed * t + 1e-6:
-                if not cached_path_crosses_sun(launch_x, launch_y, tx, ty):
-                    angle = math.atan2(ty - launch_y, tx - launch_x)
-                    arrival = max(1, math.ceil(d / speed))
-                    result = (arrival, angle, d)
-                    _turn_intercept_cache[key] = result
-                    return result
+            if d <= speed * t + 1e-6 and not cached_path_crosses_sun(launch_x, launch_y, tx, ty):
+                angle = math.atan2(ty - launch_y, tx - launch_x)
+                arrival = max(1, math.ceil(d / speed))
+                result = (arrival, angle, d)
+                _turn_intercept_cache[key] = result
+                return result
 
         _turn_intercept_cache[key] = None
         return None
@@ -487,16 +485,10 @@ def evaluate_state(planets, fleets, player_id, step):
     planet_score = planet_lead * max(my_prod, 1) * 0.4
 
     # Win-proximity bonus — enemy down to 1 planet means we're close
-    if len(enemy_planets) == 1:
-        win_bonus = 150.0 + max(0.0, 500.0 - enemy_planets[0][5]) * 0.4
-    else:
-        win_bonus = 0.0
+    win_bonus = 150.0 + max(0.0, 500.0 - enemy_planets[0][5]) * 0.4 if len(enemy_planets) == 1 else 0.0
 
     # Production dominance — 2× production is a runaway signal
-    if enemy_prod > 0 and my_prod >= enemy_prod * 2.0:
-        prod_dominance = my_prod * time_factor * 1.0
-    else:
-        prod_dominance = 0.0
+    prod_dominance = my_prod * time_factor * 1.0 if enemy_prod > 0 and my_prod >= enemy_prod * 2.0 else 0.0
 
     return (ship_score + prod_score + planet_score + win_bonus + prod_dominance)
 
@@ -511,7 +503,7 @@ def predict_opponent_move(planets, fleets, opp_id, step, angular_velocity, initi
         return []
     # 1. Reinforce threatened
     for op in opp_planets:
-        threat, min_eta = predicted_threat(planets, fleets, op, opp_id, horizon=5)
+        threat, _min_eta = predicted_threat(planets, fleets, op, opp_id, horizon=5)
         if threat > op[5]:
             for donor in opp_planets:
                 if donor[0] == op[0]:
@@ -691,8 +683,7 @@ def mcts_search_3ply(planets, fleets, player_id, opp_id, step,
             except Exception:
                 continue
             ply2_score = evaluate_state(p2, f2, player_id, step + 4)
-            if ply2_score > best_ply2_score:
-                best_ply2_score = ply2_score
+            best_ply2_score = max(best_ply2_score, ply2_score)
 
         # The score for this ply-1 action is the best ply-2 outcome
         if best_ply2_score > best_score:
@@ -822,7 +813,7 @@ def _load_opening_cache():
                 if not steps:
                     continue
                 first = steps[0]
-                if not (0 < len(first) and isinstance(first[0], dict)):
+                if not (len(first) > 0 and isinstance(first[0], dict)):
                     continue
                 obs = first[0].get("observation", {})
                 if not isinstance(obs, dict):
@@ -892,8 +883,6 @@ def reset_state():
 
 
 def heuristic_agent(obs, config=None, mode="all", simulate=False):
-    global _prev_enemy_fleets, _enemy_avg_launch
-
     if not isinstance(obs, dict):
         obs = vars(obs)
 
@@ -970,7 +959,7 @@ def heuristic_agent(obs, config=None, mode="all", simulate=False):
         _prev_enemy_fleets[player_id] = {
             f[0]: True for f in fleets if f[1] not in (player_id, -1)
         }
-    launched_from = set(m[0] for m in moves)
+    launched_from = {m[0] for m in moves}
 
     # --- PHASE 2: DEFEND (ETA-aware, but never forget urgent threats) ---
     horizon = cfg(config, "defense_horizon")
@@ -1162,23 +1151,23 @@ def heuristic_agent(obs, config=None, mode="all", simulate=False):
         target_groups = defaultdict(list)
         for v, mp, t, send, angle, arrival in candidates:
             target_groups[t[0]].append((v, mp, t, send, angle, arrival))
-        
+
         group_items = list(target_groups.values())
         group_items.sort(key=lambda g: max(x[0] for x in g), reverse=True)
-        
+
         for group in group_items:
             t = group[0][2]
             if t[0] in used_targets:
                 continue
-            
+
             # Sort by arrival descending (farthest first)
             group.sort(key=lambda x: x[5], reverse=True)
-            
+
             accumulated_ships = 0
             selected_attackers = []
             max_arrival = 0
             needed = t[5] + 3
-            
+
             for v, mp, _, send, angle, arrival in group:
                 if mp[0] in launched_from:
                     continue
@@ -1198,7 +1187,7 @@ def heuristic_agent(obs, config=None, mode="all", simulate=False):
                     needed = t[5] + target_growth + 3
                 if accumulated_ships >= needed:
                     break
-                    
+
             if accumulated_ships >= needed and len(selected_attackers) > 0:
                 due_attackers = [
                     item for item in selected_attackers
@@ -1295,8 +1284,7 @@ def heuristic_agent(obs, config=None, mode="all", simulate=False):
                 continue
             reserve = 2 if step < 30 else max(3, mp[6] * 2)
             avail = mp[5] - committed[mp[0]] - reserve
-            if avail < send:
-                send = avail
+            send = min(send, avail)
             if send < 5:
                 continue
             moves.append([mp[0], angle, int(send)])
