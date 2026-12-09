@@ -69,14 +69,14 @@ def main_cli():
         "expand_avail_min": 8,
         "use_mcts": False,
     }
-    best_score, w, l, t = score_params(best, seeds)
-    print(f"baseline {best}: score={best_score}, {w}W/{l}L/{t}T", flush=True)
+    best_score, wins, losses, ties = score_params(best, seeds)
+    print(f"baseline {best}: score={best_score}, {wins}W/{losses}L/{ties}T", flush=True)
 
     started = time.perf_counter()
     for i in range(args.iterations):
         candidate = mutate(best, rng)
-        score, w, l, t = score_params(candidate, seeds)
-        print(f"iter {i:02d} {candidate}: score={score}, {w}W/{l}L/{t}T", flush=True)
+        score, wins, losses, ties = score_params(candidate, seeds)
+        print(f"iter {i:02d} {candidate}: score={score}, {wins}W/{losses}L/{ties}T", flush=True)
         if score > best_score:
             best = candidate
             best_score = score

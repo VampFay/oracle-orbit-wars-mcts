@@ -1,0 +1,11 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "C4", "EXE", "PLW0602", "PLR1730", "RUF059", "SIM"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+pythonpath = ["oracle-orbit-wars"]
+testpaths = ["tests", "oracle-orbit-wars"]

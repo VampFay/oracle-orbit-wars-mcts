@@ -68,7 +68,7 @@ def pair_score(reward_a, reward_b):
 
 
 def update_elos(elos, labels, rewards, k_factor):
-    deltas = {label: 0.0 for label in labels}
+    deltas = dict.fromkeys(labels, 0.0)
     for i, j in itertools.combinations(range(len(labels)), 2):
         a = labels[i]
         b = labels[j]
@@ -135,7 +135,7 @@ def main():
         if count > 1:
             agent.label = f"{agent.label}#{count}"
     labels = [agent.label for agent in base_agents]
-    elos = {label: 1500.0 for label in labels}
+    elos = dict.fromkeys(labels, 1500.0)
     reward_rows = []
 
     started = time.perf_counter()
