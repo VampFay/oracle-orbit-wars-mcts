@@ -193,6 +193,10 @@ def make_intercept_cache(gs_step, angular_velocity, initial_by_id, comet_lookup=
             round(launch_x, 2),
             round(launch_y, 2),
             target[0],
+            round(target[2], 2),
+            round(target[3], 2),
+            target[0] in comet_lookup,
+            round(angular_velocity, 8),
             int(ships),
             gs_step,
         )
@@ -310,6 +314,7 @@ def player_ship_share(planets, fleets, player_id):
 def simulate_turn(planets, fleets, actions_by_player, step, angular_velocity, initial_by_id):
     """Simulate one turn with correct swept-pair collision detection."""
     new_planets = [list(p) for p in planets]
+    planet_by_id = {p[0]: p for p in new_planets}
     new_fleets = [list(f) for f in fleets]
     next_fleet_id = max([f[0] for f in new_fleets], default=-1) + 1
 
@@ -324,7 +329,7 @@ def simulate_turn(planets, fleets, actions_by_player, step, angular_velocity, in
             ships = int(ships)
             if ships <= 0:
                 continue
-            from_p = next((p for p in new_planets if p[0] == from_id), None)
+            from_p = planet_by_id.get(from_id)
             if from_p is None or from_p[1] != pid or from_p[5] < ships:
                 continue
             from_p[5] -= ships
@@ -404,7 +409,7 @@ def simulate_turn(planets, fleets, actions_by_player, step, angular_velocity, in
 
     # 6. Combat resolution (mirror env exactly)
     for pid, planet_fleets in combat_lists.items():
-        planet = next((p for p in new_planets if p[0] == pid), None)
+        planet = planet_by_id.get(pid)
         if not planet or not planet_fleets:
             continue
         player_ships = {}
@@ -446,7 +451,7 @@ def evaluate_state(planets, fleets, player_id, step):
     1. Terminal detection (win/loss → ±1e9)
     2. Ship differential (planets + in-transit)
     3. Production advantage × time-left (compounds more later)
-    4. Fleet threat balance (enemy fleets toward us = liability)
+    4. In-transit fleet ship balance (friendly vs. enemy)
     5. Planet count lead × production (economic momentum)
     6. Win proximity bonus (enemy near elimination)
     7. Production dominance bonus (2× prod = runaway lead)
@@ -540,7 +545,17 @@ def predict_opponent_move(planets, fleets, opp_id, step, angular_velocity, initi
 # MULTI-PLY MCTS (3-ply: our move → opp response → our move → evaluate)
 # ============================================================================
 
-def generate_candidate_actions(planets, fleets, player_id, step, angular_velocity, initial_by_id, max_actions=8):
+def generate_candidate_actions(
+    planets,
+    fleets,
+    player_id,
+    step,
+    angular_velocity,
+    initial_by_id,
+    max_actions=8,
+    comets=None,
+    comet_planet_ids=None,
+):
     """Generate diverse heuristic strategy candidates for beam search.
 
     8 portfolios covering the full strategy spectrum from all-in rush
@@ -553,8 +568,8 @@ def generate_candidate_actions(planets, fleets, player_id, step, angular_velocit
         "step": step,
         "angular_velocity": angular_velocity,
         "initial_planets": list(initial_by_id.values()),
-        "comets": [],
-        "comet_planet_ids": [],
+        "comets": comets or [],
+        "comet_planet_ids": comet_planet_ids or [],
     }
     # Each entry: (mode, param_overlay)
     # Ordered from balanced → extreme so early dedup keeps diverse set
@@ -623,115 +638,67 @@ def _simulate_one_ply(planets, fleets, player_id, opp_id, step,
     return new_p2, new_f2
 
 
-def mcts_search_3ply(planets, fleets, player_id, opp_id, step,
-                     angular_velocity, initial_by_id, time_budget=0.8):
-    """3-ply MCTS: our move → opp response → our best move → evaluate.
-
-    Ply 1: Try each candidate action, simulate opp response
-    Ply 2: From resulting state, find our best action (greedy 1-ply)
-    Ply 3: Evaluate the final state
-
-    This sees 3x deeper than 1-ply, finding multi-step combos.
-    """
-    start_time = time.time()
-
-    # Ply 1: generate our candidate actions
-    candidates = generate_candidate_actions(planets, fleets, player_id, step,
-                                            angular_velocity, initial_by_id, max_actions=6)
-    if len(candidates) <= 1:
-        return candidates[0] if candidates else []
-
-    best_score = -float("inf")
-    best_action = candidates[0]
-
-    for action in candidates:
-        if time.time() - start_time > time_budget * 0.6:
-            # Running low on time — fall back to 1-ply for remaining candidates
-            new_p, new_f = _simulate_one_ply(planets, fleets, player_id, opp_id,
-                                             step, angular_velocity, initial_by_id, action)
-            score = evaluate_state(new_p, new_f, player_id, step + 2)
-            if score > best_score:
-                best_score = score
-                best_action = action
-            continue
-
-        # Ply 1: simulate our action + opp response
-        try:
-            p1, f1 = _simulate_one_ply(planets, fleets, player_id, opp_id,
-                                        step, angular_velocity, initial_by_id, action)
-        except Exception:
-            continue
-
-        # Ply 2: from the resulting state, find our best response (greedy)
-        ply2_candidates = generate_candidate_actions(p1, f1, player_id, step + 2,
-                                                     angular_velocity, initial_by_id, max_actions=3)
-        if len(ply2_candidates) <= 1:
-            # No good ply-2 actions — just evaluate ply-1 result
-            score = evaluate_state(p1, f1, player_id, step + 2)
-            if score > best_score:
-                best_score = score
-                best_action = action
-            continue
-
-        best_ply2_score = -float("inf")
-        for ply2_action in ply2_candidates:
-            if time.time() - start_time > time_budget:
-                break
-            try:
-                p2, f2 = _simulate_one_ply(p1, f1, player_id, opp_id,
-                                            step + 2, angular_velocity, initial_by_id, ply2_action)
-            except Exception:
-                continue
-            ply2_score = evaluate_state(p2, f2, player_id, step + 4)
-            best_ply2_score = max(best_ply2_score, ply2_score)
-
-        # The score for this ply-1 action is the best ply-2 outcome
-        if best_ply2_score > best_score:
-            best_score = best_ply2_score
-            best_action = action
-
-    return best_action
-
-
 def mcts_search(planets, fleets, player_id, opp_id, step,
-                angular_velocity, initial_by_id, time_budget=0.8):
-    """Legacy MCTS entry point — kept for fallback/ablation."""
-    return mcts_search_3ply(planets, fleets, player_id, opp_id, step,
-                            angular_velocity, initial_by_id, time_budget)
+                angular_velocity, initial_by_id, time_budget=0.40):
+    """Backward-compatible alias delegating to deterministic portfolio beam search."""
+    return beam_search(
+        planets,
+        fleets,
+        player_id,
+        opp_id,
+        step,
+        angular_velocity,
+        initial_by_id,
+        time_budget=time_budget,
+    )
 
 
 # ============================================================================
-# BEAM SEARCH (Phase 2 upgrade — replaces 3-ply MCTS as primary search)
+# DETERMINISTIC PORTFOLIO BEAM SEARCH
 # ============================================================================
 
-def beam_search(planets, fleets, player_id, opp_id, step,
-                angular_velocity, initial_by_id,
-                width=6, depth=8, time_budget=0.40):
-    """Beam Search: keep top-W action sequences, simulate D plies deep.
+def beam_search(
+    planets,
+    fleets,
+    player_id,
+    opp_id,
+    step,
+    angular_velocity,
+    initial_by_id,
+    width=6,
+    depth=8,
+    time_budget=0.40,
+    comets=None,
+    comet_planet_ids=None,
+):
+    """Deterministic portfolio beam search keeping top-W trajectories across D plies.
 
-    Each ply = our candidate action + heuristic opponent response (2 sim turns).
-    Width=6, depth=8 evaluates ~48+ distinct action trajectories 16 turns ahead,
-    vs 3-ply MCTS which evaluates ~16 trajectories 4 turns ahead.
-
-    Time budget is enforced at every expansion — beam stops early and returns
-    the best first-action seen so far. Safe under Kaggle 1 s/turn limit.
+    Uses monotonic clock budgeting and preserves the last fully completed depth
+    if the time ceiling triggers mid-expansion so top trajectories are never dropped.
     """
-    start_time = time.time()
+    start_time = time.monotonic()
 
-    # --- Root expansion ---
     root_candidates = generate_candidate_actions(
-        planets, fleets, player_id, step, angular_velocity, initial_by_id)
+        planets,
+        fleets,
+        player_id,
+        step,
+        angular_velocity,
+        initial_by_id,
+        comets=comets,
+        comet_planet_ids=comet_planet_ids,
+    )
     if not root_candidates:
         return []
 
-    # Beam entries: [score, first_action, cur_planets, cur_fleets, cur_step]
     beam = []
     for action in root_candidates:
-        if time.time() - start_time > time_budget * 0.5:
+        if time.monotonic() - start_time > time_budget * 0.5:
             break
         try:
-            p1, f1 = _simulate_one_ply(planets, fleets, player_id, opp_id,
-                                        step, angular_velocity, initial_by_id, action)
+            p1, f1 = _simulate_one_ply(
+                planets, fleets, player_id, opp_id, step, angular_velocity, initial_by_id, action
+            )
             score = evaluate_state(p1, f1, player_id, step + 2)
             beam.append([score, action, p1, f1, step + 2])
         except Exception:
@@ -743,40 +710,42 @@ def beam_search(planets, fleets, player_id, opp_id, step,
     beam.sort(key=lambda x: x[0], reverse=True)
     beam = beam[:width]
 
-    # --- Iterative deepening ---
     for _depth in range(depth - 1):
-        if time.time() - start_time > time_budget * 0.90:
-            break  # Hard time ceiling — return what we have
+        if time.monotonic() - start_time > time_budget * 0.90:
+            break
 
         next_beam = []
+        completed_depth = True
         for entry in beam:
-            if time.time() - start_time > time_budget * 0.90:
+            if time.monotonic() - start_time > time_budget * 0.90:
+                completed_depth = False
                 break
             _score, first_action, cur_p, cur_f, cur_step = entry
-
-            # Generate next-level candidates from this beam state
             next_candidates = generate_candidate_actions(
-                cur_p, cur_f, player_id, cur_step, angular_velocity, initial_by_id)
+                cur_p, cur_f, player_id, cur_step, angular_velocity, initial_by_id
+            )
 
-            for next_action in next_candidates[:3]:  # top-3 keeps branching tractable
-                if time.time() - start_time > time_budget:
+            for next_action in next_candidates[:3]:
+                if time.monotonic() - start_time > time_budget:
+                    completed_depth = False
                     break
                 try:
                     new_p, new_f = _simulate_one_ply(
-                        cur_p, cur_f, player_id, opp_id, cur_step,
-                        angular_velocity, initial_by_id, next_action)
+                        cur_p, cur_f, player_id, opp_id, cur_step, angular_velocity, initial_by_id, next_action
+                    )
                     new_score = evaluate_state(new_p, new_f, player_id, cur_step + 2)
                     next_beam.append([new_score, first_action, new_p, new_f, cur_step + 2])
                 except Exception:
                     continue
+            if not completed_depth:
+                break
 
-        if not next_beam:
+        if not completed_depth or not next_beam:
             break
 
         next_beam.sort(key=lambda x: x[0], reverse=True)
         beam = next_beam[:width]
 
-    # Best first_action from the highest-scoring surviving beam entry
     return beam[0][1]
 
 
@@ -977,7 +946,6 @@ def heuristic_agent(obs, config=None, mode="all", simulate=False):
         best_donor = None
         best_dist = float("inf")
         best_angle = 0
-        best_arrival = 999
         earliest = None
         for donor in my_planets:
             if donor[0] == mp[0]:
@@ -999,9 +967,8 @@ def heuristic_agent(obs, config=None, mode="all", simulate=False):
                     best_dist = d
                     best_donor = donor
                     best_angle = angle
-                    best_arrival = arrival
         if best_donor is None and earliest is not None and earliest[0] <= min_eta + 3:
-            best_arrival, best_dist, best_donor, best_angle = earliest
+            _, best_dist, best_donor, best_angle = earliest
         if best_donor is None:
             continue
         send = min(deficit + defense_margin,
@@ -1012,7 +979,7 @@ def heuristic_agent(obs, config=None, mode="all", simulate=False):
         committed[best_donor[0]] += int(send)
         launched_from.add(best_donor[0])
 
-    # --- PHASE 2.5: EARLY RUSH (turns 0-15) ---
+    # --- PHASE 2.5: EARLY RUSH (turns 0-29) ---
     # Send ALL available ships to the cheapest nearby neutral.
     # With low starting production, we must capture fast or fall behind.
     used_targets = set()
@@ -1273,7 +1240,7 @@ def heuristic_agent(obs, config=None, mode="all", simulate=False):
                         enemy_eta = enemy_dist / max(enemy_speed, 0.1)
                         if arrival < enemy_eta:
                             v *= 3.0
-                        break
+                            break
                 cost = send + arrival * 1.0
                 v /= (cost + 1.0)
                 candidates.append((v, mp, t, send, angle, arrival))
@@ -1403,7 +1370,11 @@ def agent(obs, config=None):
     # Keeps top-W action sequences across D plies (16 turns ahead) — 50x
     # deeper than the old 3-ply MCTS. Heuristic_agent used as opponent model.
     if cfg(config, "use_mcts") is True and 30 <= step <= 450:
-        opp_id = 1 if player_id == 0 else 0
+        living_opponents = sorted(
+            {p[1] for p in planets if p[1] not in (-1, player_id)}
+            | {f[1] for f in fleets if f[1] not in (-1, player_id)}
+        )
+        opp_id = living_opponents[0] if living_opponents else (1 if player_id == 0 else 0)
         return beam_search(
             planets,
             fleets,
@@ -1415,6 +1386,8 @@ def agent(obs, config=None):
             width=cfg(config, "beam_width"),
             depth=cfg(config, "beam_depth"),
             time_budget=cfg(config, "mcts_time_budget"),
+            comets=obs.get("comets", []) or [],
+            comet_planet_ids=obs.get("comet_planet_ids", []) or [],
         )
 
     # Phase 3: Pure heuristic
