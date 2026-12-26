@@ -12,7 +12,6 @@ from kaggle_environments import make
 
 import main
 
-
 SEARCH_SPACE = {
     "defense_horizon": [6, 8, 10, 12],
     "defense_margin": [3, 5, 7],
@@ -29,15 +28,21 @@ def reset():
 def score_params(params, seeds):
     score = 0
     wins = losses = ties = 0
-    for seed in seeds:
+    for idx, seed in enumerate(seeds):
         reset()
         env = make("orbit_wars", configuration={"seed": seed}, debug=False)
-        env.run([lambda o, c=None: main.agent(o, params), "starter"])
-        reward = env.steps[-1][0].reward
+        seat = idx % 2
+        players = (
+            [lambda o, c=None: main.agent(o, params), "starter"]
+            if seat == 0
+            else ["starter", lambda o, c=None: main.agent(o, params)]
+        )
+        env.run(players)
+        reward = env.steps[-1][seat].reward
         if reward == 1:
             wins += 1
             score += 1
-        elif reward == -1:
+        elif reward == -1 or reward is None:
             losses += 1
             score -= 1
         else:
@@ -48,7 +53,9 @@ def score_params(params, seeds):
 def mutate(params, rng):
     candidate = dict(params)
     key = rng.choice(list(SEARCH_SPACE))
-    candidate[key] = rng.choice(SEARCH_SPACE[key])
+    choices = [v for v in SEARCH_SPACE[key] if v != candidate.get(key)]
+    if choices:
+        candidate[key] = rng.choice(choices)
     return candidate
 
 
@@ -62,13 +69,9 @@ def main_cli():
 
     rng = random.Random(args.random_seed)
     seeds = list(range(args.seed_start, args.seed_start + args.games))
-    best = {
-        "defense_horizon": 10,
-        "defense_margin": 5,
-        "defense_wait_slack": 2,
-        "expand_avail_min": 8,
-        "use_mcts": False,
-    }
+    best = {k: main.DEFAULT_PARAMS[k] for k in SEARCH_SPACE}
+    best["use_mcts"] = False
+
     best_score, wins, losses, ties = score_params(best, seeds)
     print(f"baseline {best}: score={best_score}, {wins}W/{losses}L/{ties}T", flush=True)
 

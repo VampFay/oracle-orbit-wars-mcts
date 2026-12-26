@@ -17,9 +17,7 @@ import time
 
 from kaggle_environments import make
 
-
 logging.getLogger("kaggle_environments.envs.open_spiel_env.open_spiel_env").setLevel(logging.ERROR)
-
 
 BUILTINS = {"starter", "random"}
 
@@ -42,7 +40,7 @@ class AgentSpec:
 
 def load_agent(spec, index):
     if ":" in spec:
-        source, label = spec.split(":", 1)
+        source, label = spec.rsplit(":", 1)
     else:
         source = spec
         label = spec
@@ -59,10 +57,16 @@ def elo_expected(a, b):
     return 1.0 / (1.0 + 10.0 ** ((b - a) / 400.0))
 
 
+def _safe_reward(reward):
+    return -float("inf") if reward is None else float(reward)
+
+
 def pair_score(reward_a, reward_b):
-    if reward_a > reward_b:
+    a_val = _safe_reward(reward_a)
+    b_val = _safe_reward(reward_b)
+    if a_val > b_val:
         return 1.0
-    if reward_a < reward_b:
+    if a_val < b_val:
         return 0.0
     return 0.5
 
@@ -100,15 +104,28 @@ def summarize(labels, reward_rows, elapsed, elos):
 
     print("\nPer-agent results")
     for i, label in enumerate(labels):
-        rewards = [row[i] for row in reward_rows]
-        avg = statistics.mean(rewards) if rewards else 0.0
-        wins = sum(1 for row in reward_rows if row[i] == max(row))
-        nonwins = games - wins
-        print(f"  {label:18s} avg_reward={avg:6.3f} wins={wins:4d} nonwins={nonwins:4d}")
+        numeric_rewards = [float(row[i]) for row in reward_rows if row[i] is not None]
+        errors = sum(1 for row in reward_rows if row[i] is None)
+        avg = statistics.mean(numeric_rewards) if numeric_rewards else 0.0
+        wins = 0
+        ties = 0
+        for row in reward_rows:
+            safe_row = [_safe_reward(r) for r in row]
+            top = max(safe_row)
+            if safe_row[i] == top and top != -float("inf"):
+                if safe_row.count(top) == 1:
+                    wins += 1
+                else:
+                    ties += 1
+        losses = games - wins - ties
+        print(
+            f"  {label:18s} avg_reward={avg:6.3f} wins={wins:4d} ties={ties:4d} "
+            f"losses={losses:4d} errors={errors:3d}"
+        )
 
     if len(labels) == 2:
-        a_wins = sum(1 for row in reward_rows if row[0] > row[1])
-        b_wins = sum(1 for row in reward_rows if row[1] > row[0])
+        a_wins = sum(1 for row in reward_rows if _safe_reward(row[0]) > _safe_reward(row[1]))
+        b_wins = sum(1 for row in reward_rows if _safe_reward(row[1]) > _safe_reward(row[0]))
         ties = games - a_wins - b_wins
         rate = 100.0 * a_wins / max(1, games)
         print(f"\nHead-to-head: {labels[0]} {a_wins}W/{b_wins}L/{ties}T = {rate:.1f}%")
