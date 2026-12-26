@@ -158,7 +158,7 @@ def test_bounded_search_time_budget_guard(monkeypatch):
 
     # Simulated clock that jumps past any budget after the initial start_time read
     ticks = iter([100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 106.0])
-    monkeypatch.setattr(time, "time", lambda: next(ticks, 200.0))
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks, 200.0))
 
     beam_moves = main.beam_search(
         planets,
@@ -175,9 +175,9 @@ def test_bounded_search_time_budget_guard(monkeypatch):
     assert isinstance(beam_moves, list)
 
     ticks_mcts = iter([100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 106.0])
-    monkeypatch.setattr(time, "time", lambda: next(ticks_mcts, 200.0))
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks_mcts, 200.0))
 
-    mcts_moves = main.mcts_search_3ply(
+    mcts_moves = main.mcts_search(
         planets,
         [],
         player_id=0,

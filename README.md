@@ -12,7 +12,7 @@ ORACLE is a self-contained Python agent for Kaggle's **Orbit Wars** competition.
 flowchart LR
     Obs["Observation<br/>(planets, fleets, comets)"] --> Cache["Intercept Cache<br/>(orbital projection & sun-path)"]
     Cache --> Mode{"2P vs. 4P FFA"}
-    Mode -->|"2P (turns 30..450, use_mcts=True)"| Search["2P Bounded MCTS / Beam Search<br/>(heuristic opponent model)"]
+    Mode -->|"2P (turns 30..450, use_mcts=True)"| Search["2P Deterministic Portfolio Beam Search / Beam Search<br/>(heuristic opponent model)"]
     Mode -->|"4P FFA"| FFA{"Ship Share Check"}
     FFA -->|"Share >= ffa_sandbag_share"| Sandbag["4P FFA Sandbagging<br/>(passive defense)"]
     FFA -->|"Share < ffa_survival_share"| Survive["4P Survival Mode<br/>(defend & expand)"]
@@ -114,3 +114,7 @@ The submission source of truth is `oracle-orbit-wars/main.py`:
 zip -j /tmp/oracle_submission.zip oracle-orbit-wars/main.py
 kaggle competitions submit orbit-wars -f /tmp/oracle_submission.zip -m "ORACLE bounded search agent"
 ```
+
+## Why Portfolio Beam Search over Vanilla MCTS
+
+Orbit Wars has continuous launch angles and simultaneous turns under a strict per-turn clock. Deterministic portfolio beam search (`width=6`, `depth=8`, `0.40s` monotonic budget) evaluates 8 diverse heuristic strategy portfolios per ply against a self-play heuristic opponent model, reaching 16 simulated turns deep with zero rollout variance—outperforming naive UCB1 MCTS under tight turn budgets.
