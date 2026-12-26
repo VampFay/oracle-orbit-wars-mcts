@@ -32,7 +32,7 @@ Goal: push ORACLE toward leaderboard strength while keeping the submitted agent 
 
 ### 6. Runtime Safety
 - MCTS is gated behind an explicit `config["use_mcts"] is True` check.
-- MCTS has a configurable `mcts_time_budget` and defaults to a bounded 0.30 second budget.
+- MCTS has a configurable `mcts_time_budget` and defaults to a bounded 0.40 second budget.
 - Added a per-turn intercept cache so repeated source-target checks reuse orbital projection and sun-path results.
 
 ### 7. FFA and Comet Upgrades
@@ -48,7 +48,7 @@ Goal: push ORACLE toward leaderboard strength while keeping the submitted agent 
 Command:
 
 ```bash
-venv/bin/python eval_oracle.py --agent main.py --baseline path/to/previous_baseline_main.py --games 40
+.venv/bin/python eval_oracle.py --agent main.py --baseline path/to/previous_baseline_main.py --games 40
 ```
 
 Result on seeds 0..39:

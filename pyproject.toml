@@ -1,3 +1,18 @@
+[project]
+name = "oracle-orbit-wars"
+version = "1.0.0"
+description = "Deterministic portfolio beam search and FFA-heuristic game AI agent for Kaggle Orbit Wars"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0.0",
+  "ruff>=0.8.0",
+]
+
 [tool.ruff]
 target-version = "py311"
 line-length = 120
@@ -8,4 +23,4 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 pythonpath = ["oracle-orbit-wars"]
-testpaths = ["tests", "oracle-orbit-wars"]
+testpaths = ["tests"]
